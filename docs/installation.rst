@@ -1,165 +1,71 @@
-Instalación
-===========
+Installation
+============
 
-Podés instalar este paquete usando pip:
+We use `uv` for package management.
 
-.. code-block:: sh
+Prerequisites
+-------------
 
-    pip install django-afip
+*   Python 3.10 or higher
+*   PostgreSQL database
+*   System dependencies for PDF generation (GTK/Pango):
+    *   **Ubuntu/Debian**: ``sudo apt-get install python3-pip python3-cffi python3-brotli libpango-1.0-0 libpangoft2-1.0-0``
+    *   **MacOS**: ``brew install pango``
 
-La generación de PDFs usa ``weasyprint``, que tiene algunas dependencias
-adicionales. Consultá :doc:`su documentación <weasyprint:first_steps>` para
-instrucciones detalladas al día.
-
-Recomendamos usar algo como Poetry_ para manejar dependencias y asegurarte de
-que las versiónes de tus dependencies no cambien de repente sin tu
-intervención.
-
-.. _Poetry: https://python-poetry.org/
-
-Settings
---------
-
-Vas a necesitar agregar la aplicación al ``settings.py`` de tu proyecto:
-
-.. code-block:: python
-
-    INSTALLED_APPS = (
-        ...
-        'django_afip',
-        ...
-    )
-
-Asegurate de correr todas las migraciones después de agregar la app:
-
-.. code-block:: sh
-
-    python manage.py migrate afip
-
-Vas a necesitar correr las migraciones en cada ambiente / base de datos que
-uses.
-
-Cada versión nueva de django-afip puede incluir nuevas migraciones, y
-recomendamos seguir la práctica estándar de correr las migraciones en cada
-deploy.
-
-Metadatos
----------
-
-Vas a necesitar algunos metadatos adicionales para poder hacer integraciones.
-Esto son "Tipos de comprobante" (:class:`~.ReceiptType`), "Tipos de documento"
-(:class:`~.DocumentType`), y :ref:`unos cuantos más <metadata-models>`.
-
-Estos metadatos están disponibles via la API de AFIP, pero esta librería
-incluye esos mismos datos como fixtures que podés importar fácilmente::
-
-    python manage.py afipmetadata
-
-Este comando es idempotente, y correrlo más de una vez no crea datos
-duplicados.
-
-Los metadatos también pueden ser importados programáticamente, usando
-:func:`~.models.load_metadata`. Esto es útil para tests unitarios que dependan
-de su existencia.
-
-.. hint::
-
-    Es necesario importar estos datos en cada instancia / base de datos, al igual
-    que migraciones. La recomendación es correr el comando de arriba en el mismo
-    script que dispare las migraciones. Esto asegura que todos tus ambientes
-    siempre tengan metadatos al día.
-
-Almacenamiento
---------------
-
-También es posible (y opcional) definir varios :doc:`Storage
-<django:ref/files/storage>` para los archivos de la app. Si no están definidos,
-se usará el Storage predeterminado.
-
-Podés configurar storages personalizados usando el setting :setting:`STORAGES`
-de Django con los siguientes alias:
-
-.. code-block:: python
-
-    STORAGES = {
-        # …default storages…
-        "afip_keys": {  # Clave para autenticación con el AFIP. (TaxPayer.key)
-            "BACKEND": "myapp.storages.PrivateStorage",
-        },
-        "afip_certs": {  # Certificados para autenticación con el AFIP (TaxPayer.certificate)
-            "BACKEND": "myapp.storages.PrivateStorage",
-        },
-        "afip_pdfs": {  # PDFs generados para comprobantes (ReceiptPDF.pdf_file)
-            "BACKEND": "myapp.storages.ClientStorage",
-        },
-        "afip_logos": {  # Logos usados para comprobantes (TaxPayer.logo)
-            "BACKEND": "django.core.files.storage.FileSystemStorage",
-        },
-    }
-
-Si estás exponiendo tu Storage predeterminado a la web (que suele ser el caso
-en muchas aplicaciones), es importante, como mínimo, redefinir ``afip_keys``
-para evitar exponer tu claves a la web.
-
-.. deprecated:: 14.0
-
-    Los siguientes settings están deprecados y serán removidos en una versión
-    futura. Usá :setting:`STORAGES` de Django en su lugar:
-
-    - ``AFIP_KEY_STORAGE`` → ``STORAGES["afip_keys"]``
-    - ``AFIP_CERT_STORAGE`` → ``STORAGES["afip_certs"]``
-    - ``AFIP_PDF_STORAGE`` → ``STORAGES["afip_pdfs"]``
-    - ``AFIP_LOGO_STORAGE`` → ``STORAGES["afip_logos"]``
-
-Versionado
+Install uv
 ----------
 
-Recomendamos pinnear versiones de dependencias. Las versiones mayores (e.g.:
-de 8.X a 9.X) pueden requerir actualizar código. Esto no implica re-escribir
-todo, pero suelen haber consideraciones que tenés que tener en cuenta.
+.. code-block:: sh
 
-El  :doc:`changelog <changelog>` siempre incluye detalles de cambios en la API
-y ajustes que sean necesario.
+    curl -LsSf https://astral.sh/uv/install.sh | sh
 
-Si estás usando ``requirements.txt``, usá algo como::
+Install Dependencies
+--------------------
 
-    django-afip>=8.0,< 9.0
+Clone the repository and sync dependencies:
 
-Seguimos estrictamente `Semantic Versioning`_.
+.. code-block:: sh
 
-.. _Semantic Versioning: http://semver.org/
+    uv sync
 
-Actualizaciones
----------------
+Configuration
+-------------
 
-Compatibilidad para atrás puede romper en versiones mayores, aunque siempre
-incluimos migraciones para actualizar instalaciones existentes. Usamos estas
-mismas migraciones para actualizar instancias productivas año tras año.
+Create a ``.env`` file based on ``.env.example``:
 
-.. warning::
+.. code-block:: sh
 
-    Si estás usando una versión previa a 4.0.0, deberías actualizar a 4.0.0,
-    ejecutar las migraciones, y luego continuar. La migraciones fueros
-    squasheadas en esa versión y no está garantizado que actualizar salteándola
-    funcione.
+    DATABASE_URL=postgresql+asyncpg://user:password@localhost/fastapi_arca
+    ARCA_PRODUCTION_URL=https://wsaa.afip.gov.ar/ws/services/LoginCms?wsdl
+    IS_SANDBOX=True
+    STORAGE_BACKEND=local
 
-.. _database-support:
+Database Setup
+--------------
 
-Database support
-----------------
+Apply database migrations:
 
-Postgres is recommended. MySQL is supported, but CI runs are limited. If you
-use a combination missing from the CI run matrix, feel free to reach out.
-sqlite should work, and is only supported with the latest Python and latest
-Django. sqlite should only by used for prototypes, demos, or example projects,
-as it has not been tested for production-grade reliability.
+.. code-block:: sh
 
-.. _transactions:
+    uv run python -m alembic upgrade head
 
-Transactions
-............
+Load Metadata
+-------------
 
-Generally, avoid calling network-related methods within a transaction. The
-implementation has assumptions that they **are not** called during a request
-cycle. Assumptions are made about this, and `django-afip` handles transactions
-internally to keep data consistent at all times.
+Populate the database with ARCA metadata types (Receipt Types, VAT Types, etc.):
+
+.. code-block:: sh
+
+    uv run python scripts/load_metadata_async.py
+
+Run Server
+----------
+
+Start the development server:
+
+.. code-block:: sh
+
+    uv run uvicorn fastapi_arca.main:app --reload
+
+The API will be available at http://localhost:8000.
+Docs at http://localhost:8000/docs.
