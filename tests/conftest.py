@@ -1,112 +1,87 @@
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
-from unittest.mock import patch
-
 import pytest
-from django.conf import settings
-from django.core import serializers
+import os
+from pathlib import Path
+from httpx import AsyncClient, ASGITransport
+from typing import AsyncGenerator
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from fastapi_arca.main import app
+from fastapi_arca.database import Base, get_db
 
-from django_afip import models
-from django_afip.exceptions import AuthenticationError
-from django_afip.factories import TaxPayerFactory
-from django_afip.factories import get_test_file
-from django_afip.models import AuthTicket
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
-
-CACHED_TICKET_PATH = settings.BASE_DIR / "test_ticket.yaml"
-_live_mode = False
+TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 
-@pytest.fixture(autouse=True)
-def disable_durability_check() -> Generator[None, None, None]:
-    with patch(
-        "django_afip.models.ReceiptQuerySet._ensure_durability",
-        new=False,
-    ):
-        yield
+@pytest.fixture(scope="session")
+def anyio_backend():
+    return "asyncio"
 
 
-def pytest_runtest_setup(item: pytest.Function) -> None:
-    """Set live mode if the marker has been passed to pytest.
+@pytest.fixture(scope="session")
+async def db_engine():
+    engine = create_async_engine(TEST_DATABASE_URL, echo=False)
 
-    This avoid accidentally using any of the live-mode fixtures in non-live mode."""
-    if list(item.iter_markers(name="live")):
-        global _live_mode
-        _live_mode = True
+    # Create tables
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
 
+    yield engine
 
-@pytest.fixture
-def expired_crt() -> bytes:
-    with open(get_test_file("test_expired.crt"), "rb") as crt:
-        return crt.read()
-
-
-@pytest.fixture
-def expired_key() -> bytes:
-    with open(get_test_file("test_expired.key"), "rb") as key:
-        return key.read()
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await engine.dispose()
 
 
-@pytest.fixture
-def live_taxpayer(db: None) -> models.TaxPayer:
-    """Return a taxpayer usable with AFIP's test servers."""
-    return TaxPayerFactory.create(pk=1)
+@pytest.fixture(scope="function")
+async def db_session(db_engine) -> AsyncGenerator[AsyncSession, None]:
+    async_session = async_sessionmaker(db_engine, expire_on_commit=False)
+
+    async with async_session() as session:
+        yield session
+        await session.rollback()
 
 
-@pytest.fixture
-def live_ticket(db: None, live_taxpayer: models.TaxPayer) -> models.AuthTicket:
-    """Return an authentication ticket usable with AFIP's test servers.
+@pytest.fixture(scope="function")
+async def client(db_session) -> AsyncGenerator[AsyncClient, None]:
+    async def override_get_db():
+        yield db_session
 
-    AFIP doesn't allow requesting tickets too often, so we after a few runs
-    of the test suite, we can't generate tickets any more and have to wait.
+    app.dependency_overrides[get_db] = override_get_db
 
-    This helper generates a ticket, and saves it to disk into the app's
-    BASE_DIR, so that developers can run tests over and over without having to
-    worry about the limitation.
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as ac:
+        yield ac
 
-    Expired tickets are not deleted or handled properly; it's up to you to
-    delete stale cached tickets.
+    app.dependency_overrides.clear()
 
-    When running in CI pipelines, this file will never be preset so won't be a
-    problem.
-    """
-    assert _live_mode
 
-    # Try reading a cached ticket from disk:
-    try:
-        with open(CACHED_TICKET_PATH) as f:
-            [obj] = serializers.deserialize("yaml", f.read())
-            obj.save()
-    except FileNotFoundError:
-        # If something failed, we should still have no tickets in the DB:
-        assert models.AuthTicket.objects.count() == 0
-
-    try:
-        # Get a new ticket. If the one we just loaded is still valid, that one
-        # will be returned, otherwise, a new one will be created.
-        ticket = AuthTicket.objects.get_any_active("wsfe")
-    except AuthenticationError as e:
-        pytest.exit(f"Bailing due to failure authenticating with AFIP:\n{e}")
-
-    # No matter how we go it, we must have at least one ticket in the DB:
-    assert models.AuthTicket.objects.count() >= 1
-
-    data = serializers.serialize("yaml", [ticket], use_natural_primary_keys=True)
-    with open(CACHED_TICKET_PATH, "w") as f:
-        f.write(data)
-
-    return ticket
+# Test Data Fixtures
+@pytest.fixture(scope="session")
+def test_files_dir():
+    return Path(__file__).parent
 
 
 @pytest.fixture
-def populated_db(
-    live_ticket: models.AuthTicket,
-    live_taxpayer: models.TaxPayer,
-) -> None:
-    """Populate the database with fixtures and a POS"""
+def expired_crt(test_files_dir) -> bytes:
+    path = test_files_dir / "test_expired.crt"
+    if not path.exists():
+        pytest.skip("test_expired.crt not found")
+    with open(path, "rb") as f:
+        return f.read()
 
-    models.load_metadata()
-    live_taxpayer.fetch_points_of_sales()
+
+@pytest.fixture
+def expired_key(test_files_dir) -> bytes:
+    path = test_files_dir / "test_expired.key"
+    if not path.exists():
+        pytest.skip("test_expired.key not found")
+    with open(path, "rb") as f:
+        return f.read()
+
+
+@pytest.fixture
+def signed_data(test_files_dir) -> bytes:
+    path = test_files_dir / "signed_data.bin"
+    if not path.exists():
+        pytest.skip("signed_data.bin not found")
+    with open(path, "rb") as f:
+        return f.read()

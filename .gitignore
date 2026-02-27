@@ -8,7 +8,10 @@
 /dist
 /.eggs
 docs/_build/
-django_afip/version.py
+.agents
+.skills
+skill*.json
+MIGRATION*.md
 
 # Test-related files
 *.sqlite3

@@ -1,43 +1,76 @@
-# django-afip
+# FastAPI ARCA Service
 
-## What's this?
+Async FastAPI microservice for interacting with ARCA (formerly AFIP) Web Services.
 
-AFIP is Argentina's tax collection agency. For emitting invoices, taxpayers are
-required to inform AFIP of each invoice by using a dedicated SOAP-like web
-service for that.
-
-**django-afip** is a Django application implementing the necessary bits for
-Django-based applications to both store and comunícate invoicing information.
+**Credits**: This project is originally based on [django-afip](https://github.com/WhyNotHugo/django-afip) by Hugo Osvaldo Barrera. We acknowledge and thank him for his excellent work in reverse engineering and implementing the AFIP web services logic.
 
 ## Features
 
-- Validate invoices and other receipt types with AFIP's WSFE service.
-- Generate valid PDF files for those receipts to send to clients.
+- **Async Architecture**: Uses `fastapi`, `sqlalchemy[asyncio]`, `zeep[async]`, and `httpx` for non-blocking I/O.
+- **ARCA Integration**: Full implementation of Authentication (LoginCMS) and Electronic Billing (WSFE).
+- **PDF Generation**: Generates invoices using Jinja2 templates and WeasyPrint.
+- **Database**: PostgreSQL with Alembic migrations.
+- **Cloud Storage**: Support for S3/R2 storage for keys and certificates.
 
-## Documentation
+## Prerequisites
 
-The full documentation is available at https://django-afip.readthedocs.io/
+- Python 3.10+
+- uv (Package Manager)
+- PostgreSQL
+- GTK/Pango/Cairo (for WeasyPrint)
 
-It is also possible to build the documentation from source using:
+## Installation
 
-```sh
-tox -e docs
+1. Install uv:
+   ```bash
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+
+2. Install dependencies:
+   ```bash
+   uv sync
+   ```
+
+3. Configure environment:
+   Copy `.env.example` to `.env` (or set env vars):
+   ```
+   DATABASE_URL=postgresql+asyncpg://user:password@localhost/fastapi_arca
+   ARCA_PRODUCTION_URL=...
+   IS_SANDBOX=True
+   STORAGE_BACKEND=local # or s3
+   ```
+
+4. Run Migrations:
+   ```bash
+   uv run python -m alembic upgrade head
+   ```
+
+5. Load Metadata (Fixtures):
+   ```bash
+   uv run python scripts/load_metadata_async.py
+   ```
+
+## Running the Server
+
+```bash
+uv run uvicorn fastapi_arca.main:app --reload
 ```
 
-## Changelog
+## Running Tests
 
-The changelog is included with the rest of the documentation:
-https://django-afip.readthedocs.io/en/stable/changelog.html
+```bash
+uv run pytest
+```
 
-## Donate
+## API Documentation
 
-While some of the work done here is done for clients, much of it is done in my
-free time. If you appreciate the work done here, please consider [donating].
+- Swagger UI: http://localhost:8000/docs
+- ReDoc: http://localhost:8000/redoc
 
-[donating]: https://whynothugo.nl/sponsor/
+## Migration from Django-AFIP
 
-## Licence
-
-This software is distributed under the ISC licence. See LICENCE for details.
-
-Copyright (c) 2015-2026 Hugo Osvaldo Barrera <hugo@whynothugo.nl>
+This project is a port of `django-afip`. The database schema uses `arca_` prefixes instead of `afip_`.
+Key differences:
+- No Django Admin (use SQLAdmin or API).
+- Async-first.
+- File storage for keys/certs is path-based (supports S3), not blob-based.
